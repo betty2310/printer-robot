@@ -37,12 +37,12 @@ export function buildModel(b, faceTexture) {
     b.part('foot' + side, null, [s * J.ankle.x, 0, J.ankle.z], { ...boot, mass: 5.5, com: [s * 150, 150, -150] })
     box(M.cabinet, X(13, 289), [30, 44], [-300, 4], 2)
     box(M.cabinet, X(277, 289), [30, 283], [-300, 4], 2)
-    box(M.cabinet, X(277, 289), [278, 302], [-300, -52], 2)
+    box(M.cabinet, X(277, 289), [278, 302], [-300, -66], 2)
     box(M.cabinet, X(13, 25), [30, 283], [-300, 4], 2)
-    box(M.cabinet, X(13, 25), [278, 302], [-300, -52], 2)
+    box(M.cabinet, X(13, 25), [278, 302], [-300, -66], 2)
     box(M.cabinet, X(13, 289), [30, 302], [-300, -284], 2)
-    box(M.edge, X(13, 26), [288, 302], [-300, -52], 2, false)
-    box(M.edge, X(276, 289), [288, 302], [-300, -52], 2, false)
+    box(M.edge, X(13, 26), [288, 302], [-300, -66], 2, false)
+    box(M.edge, X(276, 289), [288, 302], [-300, -66], 2, false)
     // Ankle rails
     box(M.dark, X(27, 33), [46, 280], [-232, -168], 2, false)
     box(M.dark, X(268, 274), [46, 280], [-232, -168], 2, false)
@@ -58,9 +58,15 @@ export function buildModel(b, faceTexture) {
     box(M.cabinet, X(291, 301), [30, 284], [0, 302], 2)
     box(M.cabinet, X(3, 11), [30, 284], [0, 302], 2)
     box(M.cabinet, X(3, 299), [32, 282], [302, 318], 3) // door
+    box(M.rubber, X(4, 298), [30, 40], [315, 320.5], 2, false) // bumper
+    if (s > 0) {
+      cyl(M.steel, [22, 258, 318.5], 7, 3, 'z')
+      box(M.dark, [20.6, 23.4], [254, 262], [319.6, 320.4], 0, false)
+    }
+    b.decal(L.hazard, [s * 156, 300.5, 268], 280, 34, 'y')
     box(M.edge, X(3, 310), [284, 300], [214, 330], 2)
-    box(M.edge, X(3, 11), [284, 300], [-48, 216], 2)
-    box(M.edge, X(291, 310), [284, 300], [-48, 216], 2)
+    box(M.edge, X(3, 11), [284, 300], [-66, 216], 2)
+    box(M.edge, X(291, 310), [284, 300], [-66, 216], 2)
     cyl(M.knob, [s * 34, 196, 326], 7, 18, 'z')
     b.add(M.knob, new THREE.SphereGeometry(14, 24, 16).scale(1, 1, 0.72).translate(s * 34, 196, 342))
     for (const x of [45, 255]) caster(x * s, 262)
@@ -74,23 +80,35 @@ export function buildModel(b, faceTexture) {
   // ---------------------------------------------------------------- drawers → legs
   for (const [side, s] of [['L', -1], ['R', 1]]) {
     const X = (a, c) => [s * a, s * c]
+    // The two halves of a tray share one handle, which splits down the middle.
     const drawer = (mat, y0, y1) => {
       box(mat, X(2, 298), [y0, y1], [298, 320], 5)
-      box(M.beigeDark, X(2, 140), [y0 + 26, y0 + 29], [319.6, 320.6], 0, false)
+      box(M.recess, X(1, 82), [y1 - 27, y1 - 13], [319.4, 320.5], 0, false) // grip recess
+      box(mat, X(1, 86), [y1 - 14, y1 - 9], [318, 323.5], 1.6, false) // lip above it
+      box(M.beigeDark, X(100, 292), [y0 + 9, y0 + 11.5], [319.6, 320.5], 0, false)
+      if (s > 0) {
+        // paper level window
+        box(M.bezel, X(262, 278), [y0 + 22, y0 + 60], [319.4, 320.7], 1, false)
+        box(M.keyLight, X(265, 275), [y0 + 25, y0 + 44], [320.4, 321.1], 0, false)
+        b.decal(L.paperSize, [s * 226, y0 + 41, 320.9], 40, 25)
+      }
     }
 
     b.part('shin' + side, null, [s * J.ankle.x, J.ankle.y, J.ankle.z], { label: 'Paper tray 2', role: 'shins', mass: 4.1 })
     drawer(M.beige, 303, 382)
     box(M.beige, X(8, 280), [306, 382], [20, 298], 4)
-    box(M.dark, X(52, 248), [306, 380], [-268, 20], 4)
+    box(M.dark, X(62, 238), [306, 380], [-268, 20], 4) // narrow enough to lean inside the boot
     // Side skin, cut on a slant so that it becomes calf armour.
-    b.extrudeX(M.beige, [[28, 303], [296, 303], [296, 469], [-84, 469]], ...X(284, 298).sort((a, c) => a - c), 2)
-    b.cur.boxes.push(solid(...X(284, 298).sort((a, c) => a - c), 303, 469, 28, 296))
+    // It is thinner than the guard behind it, to slip past the rim of the boot.
+    b.extrudeX(M.beige, [[28, 303], [296, 303], [296, 469], [-84, 469]], ...X(290, 298).sort((a, c) => a - c), 2)
+    b.cur.boxes.push(solid(...X(290, 298).sort((a, c) => a - c), 303, 469, 28, 296))
     // Underside of the drawer, which becomes the front of the shin.
     box(M.blue, X(42, 246), [282, 308], [28, 184], 9)
     box(M.beigeDark, X(74, 214), [276, 290], [44, 166], 6)
     box(M.glow, X(138, 150), [273.5, 280], [58, 152], 2, false)
     box(M.blue, X(26, 262), [301.5, 308], [196, 286], 4, false)
+    b.decal(L.hazard, [s * 144, 301.2, 241], 200, 25, '-y')
+    for (const x of [40, 248]) cyl(M.steel, [s * x, 300.6, 241], 5, 3, 'y')
     for (const x of [72, 228]) {
       cyl(M.steel, [s * x, 343, -140], 13, 230, 'z')
       cyl(M.steel, [s * x, 298, -100], 7, 180, 'z')
@@ -116,6 +134,9 @@ export function buildModel(b, faceTexture) {
     box(M.beigeDark, X(58, 204), [472, 484], [44, 190], 5)
     box(M.glow, X(76, 84), [482, 485.6], [60, 174], 1.5, false)
     box(M.glow, X(178, 186), [482, 485.6], [60, 174], 1.5, false)
+    b.decal(L.hazard, [s * 131, 478.5, 224], 170, 21, 'y')
+    b.decal(s < 0 ? L.unitL : L.unitR, [s * 131, 484.5, 117], 78, 24, 'y')
+    for (const x of [46, 216]) for (const z of [34, 236]) cyl(M.steel, [s * x, 478.4, z], 5, 3, 'y')
     for (const x of [70, 216]) cyl(M.steel, [s * x, 392, 90], 9, 240, 'z')
     if (s < 0) b.decal(L.t1, [-205, 437, 320.8], 74, 25)
   }
@@ -131,6 +152,15 @@ export function buildModel(b, faceTexture) {
   const cavity = { label: 'Output bay', role: 'chest' }
   b.part('bodyR', null, [0, J.hip.y, J.hip.z], { label: 'Main body', role: 'torso', mass: 9.5, com: [0, 740, -170] })
   box(M.beigeDark, [-280, 280], [388, 466], [-300, -206], 4) // drive motor block
+  // Its front is hidden behind the trays until the legs unfold. Then it is the pelvis.
+  box(M.dark, [-112, 112], [396, 458], [-206.4, -203], 3, false)
+  for (let i = 0; i < 6; i++) box(M.steel, [-92 + i * 34, -78 + i * 34], [402, 452], [-204, -201.4], 2, false)
+  b.decal(L.hazard, [-196, 427, -205.4], 150, 19)
+  b.decal(L.hazard, [196, 427, -205.4], 150, 19)
+  // Back of the machine: mains inlet, rating plate, cover screws.
+  box(M.rubber, [196, 252], [406, 450], [-302, -299], 3, false)
+  box(M.dark, [208, 240], [416, 440], [-303.4, -301], 2, false)
+  for (const x of [-268, 268]) for (const y of [400, 454]) cyl(M.steel, [x, y, -300.6], 5, 2.4, 'z')
   box(M.beigeDark, [-280, 280], [304, 392], [-300, -290], 3) // rear cover of tray 2
   box(M.dark, [-46, 46], [430, 560], [-150, -52], 8) // hip carriage
   box(M.dark, [-118, 118], [552, 630], [-160, -40], 8)
@@ -143,16 +173,20 @@ export function buildModel(b, faceTexture) {
   box(M.navy, [-200, -178], [765, 908], [-318, -220], 2)
   box(M.navy, [178, 286], [765, 908], [-318, -220], 2)
   box(M.beigeDark, [-288, 288], [640, 946], [-320, -312], 2)
+  for (const x of [-274, 0, 274]) for (const y of [656, 930]) cyl(M.steel, [x, y, -320.6], 5, 2.4, 'z')
+  b.decal(L.plate, [186, 690, -320.9], 118, 69, '-z')
+  b.decal(L.caution, [246, 900, -320.9], 34, 34, '-z')
+  b.decal(L.vent, [-60, 900, -320.9], 300, 54, '-z')
   box(M.beige, [-286, -208], [736, 939], [-311, -218], 3)
   box(M.navy, [-210, -200], [736, 939], [-311, -218], 1, false)
   box(M.navy, [270, 288], [735, 939], [-318, -216], 3)
-  box(M.beige, [-288, -282], [628, 735], [-312, -8], 2)
+  box(M.beige, [-288, -282], [641, 735], [-312, -8], 2)
   box(M.navy, [-288, -206], [728, 735], [-312, -8], 2, false)
   box(M.navy, [-210, -206], [640, 735], [-312, -8], 1, false)
   // scanner deck, rear shell
-  box(M.navy, [-290, 290], [948, 953], [-320, -4], 1)
-  box(M.beige, [-290, -285], [948, 1032], [-320, -4], 2)
-  box(M.blue, [285, 290], [948, 1032], [-320, -4], 2)
+  box(M.navy, [-290, 290], [948, 953], [-320, -16], 1)
+  box(M.beige, [-290, -285], [948, 1032], [-320, -16], 2)
+  box(M.blue, [285, 290], [948, 1032], [-320, -16], 2)
   box(M.beigeDark, [-290, 290], [948, 1032], [-320, -314], 2)
   box(M.beige, [-290, 290], [1026, 1032], [-320, -100], 2)
   box(M.glass, [-215, 215], [1031, 1033], [-290, -104], 1, false)
@@ -187,13 +221,13 @@ export function buildModel(b, faceTexture) {
 
   // side skins of the engine that slide inward to make the waist
   b.part('waistLR', 'bodyR', [0, 0, 0], { ...engine, mass: 1, com: [-250, 550, -160] })
-  box(M.beige, [-286, -281], [470, 626], [-318, 0], 2)
-  box(M.beige, [-286, -200], [621, 626], [-318, 0], 2, false)
-  box(M.beigeDark, [-286, -196], [470, 626], [-312, -307], 2, false)
+  box(M.beige, [-286, -281], [470, 639], [-318, 0], 2)
+  box(M.beige, [-286, -200], [634, 639], [-318, 0], 2, false)
+  box(M.beigeDark, [-286, -196], [470, 639], [-312, -307], 2, false)
   b.part('waistRR', 'bodyR', [0, 0, 0], { ...engine, mass: 1, com: [250, 590, -160] })
   box(M.beige, [281, 286], [470, 566], [-318, 0], 2)
-  box(M.blue, [281, 286], [567, 718], [-318, 0], 2)
-  box(M.navy, [205, 286], [713, 718], [-318, 0], 2, false)
+  box(M.blue, [281, 286], [567, 718], [-311.5, 0], 2)
+  box(M.navy, [205, 286], [713, 718], [-311.5, 0], 2, false)
   box(M.beigeDark, [200, 286], [470, 718], [-312, -307], 2, false)
   b.decal(L.vent, [286.8, 520, -150], 240, 44, 'x')
   b.decal(L.ventBlue, [286.8, 650, -150], 220, 60, 'x')
@@ -245,10 +279,12 @@ export function buildModel(b, faceTexture) {
   box(M.beige, [-298, -200], [641, 940], [314, 322], 3)
   box(M.beige, [-298, -292], [641, 940], [0, 318], 2)
   box(M.navy, [-205, -200], [641, 940], [0, 314], 1)
+  b.decal(L.service, [-249, 716, 322.8], 60, 40)
+  b.decal(L.caution, [-249, 668, 322.8], 22, 22)
   // scanner deck, front shell
-  box(M.navy, [-298, 298], [940, 945], [0, 300], 1)
-  box(M.beige, [-298, -293], [940, 1040], [0, 250], 2)
-  box(M.blue, [293, 298], [940, 1032], [0, 250], 2)
+  box(M.navy, [-298, 298], [940, 945], [-16, 300], 1)
+  box(M.beige, [-298, -293], [940, 1040], [-16, 250], 2)
+  box(M.blue, [293, 298], [940, 1032], [-16, 250], 2)
   box(M.beige, [-298, 298], [1034, 1040], [0, 204], 2)
   box(M.beige, [-298, -142], [1034, 1040], [202, 236], 2)
   box(M.beige, [106, 298], [1034, 1040], [202, 236], 2)
@@ -343,7 +379,22 @@ export function buildModel(b, faceTexture) {
       new THREE.MeshBasicMaterial({ map: faceTexture, toneMapped: false }),
       [11, 2.2, 75], 166, 100, 'y',
     )
+    b.decal(M.screenGlass, [11, 2.5, 75], 166, 100, 'y')
   })
+  b.on('head')
+  b.within(slopeFrame(-35), () => {
+    box(M.dark, [-15, 15], [-80, -71], [14, 34], 3, false)
+    cyl(M.steel, [0, -80, 24], 7, 6, 'y')
+  })
+  // Antenna fins: folded flat across the back of the screen, they swing up into a V.
+  for (const [side, s] of [['L', -1], ['R', 1]]) {
+    b.part('fin' + side, 'head', slopePoint(-35 + s * 9, -82.5, 24), { ...neck, role: 'antenna', mass: 0.05 })
+    b.within(slopeFrame(-35), () => {
+      box(M.warn, [s * 5, s * 58], [-86, -79.4], [16, 32], 2.5, false)
+      box(M.warn, [s * 52, s * 88], [-85.4, -80], [18, 29], 2.5, false)
+      box(M.glow, [s * 86, s * 95], [-85, -80.4], [20, 27], 1.5, false)
+    })
+  }
   b.part('brow', 'head', slopePoint(-35, -6, 12), { ...neck, mass: 0.2 })
   b.within(slopeFrame(-35), () => {
     box(M.blue, [-101, 101], [-16, -1], [4, 11.5], 2, false)

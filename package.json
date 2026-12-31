@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
-    "build": "vite build"
+    "build": "vite build",
+    "check": "node scripts/check.mjs"
   },
   "dependencies": {
     "@fontsource/istok-web": "^6.0.2",

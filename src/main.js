@@ -7,13 +7,17 @@ import './style.css'
 import { Builder } from './builder.js'
 import { buildModel } from './model.js'
 import { M } from './materials.js'
-import { Rig, poseAt, stability, CENTER, CLUNKS } from './rig.js'
+import { Rig, poseAt, stability, CENTER, STAGES, SERVOS, CLUNKS, POWER_ON } from './rig.js'
+import { ACT_LENGTH, applyAct, pulse } from './acts.js'
 import { Walker } from './walker.js'
 import { Paper } from './paper.js'
 import { Face } from './face.js'
 import { buildRoom } from './room.js'
 import * as sound from './sound.js'
 import { worstOverlaps } from './clearance.js'
+import { makePost } from './post.js'
+import { cloneSurface } from './surface.js'
+import { Spring } from './springs.js'
 
 const $ = (id) => document.getElementById(id)
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x))
@@ -34,6 +38,7 @@ const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 40)
 const controls = new OrbitControls(camera, renderer.domElement)
 Object.assign(controls, { enableDamping: true, dampingFactor: 0.07, enablePan: false, minPolarAngle: 0.5, maxPolarAngle: 1.54, minDistance: 1.6, maxDistance: 9, rotateSpeed: 0.7 })
 const room = buildRoom(scene)
+const post = makePost(renderer, scene, camera)
 
 // ------------------------------------------------------------------ robot
 const root = new THREE.Group()
@@ -43,9 +48,18 @@ const face = new Face()
 const { parts, screen, drumGlow } = buildModel(new Builder(root), face.texture)
 const rig = new Rig(parts)
 let shake = 0
+// What the servos do not hold still: the body on its knees (mm) and the antenna fins (radians).
+const jolt = new Spring(3.2, 0.3)
+const quiver = new Spring(8, 0.08)
+function thump(strength) {
+  if (calm) return
+  jolt.kick(-230 * strength)
+  quiver.kick((Math.random() < 0.5 ? -6 : 6) * strength)
+}
 const walker = new Walker(rig, () => {
   sound.stomp()
   shake = 0.6
+  thump(1.5)
 })
 const paper = new Paper(scene)
 const chestLight = new THREE.PointLight('#4fd8ff', 0, 0.42, 1.2)
@@ -60,19 +74,6 @@ let act = null
 let pose = poseAt(0)
 let time = 0
 let foldWhenHome = false
-
-const STAGES = [
-  [0, 'Waking up', 'The touchscreen turns on'],
-  [0.03, 'Bypass tray 5 swings back', 'One hinge, three quarters of a turn'],
-  [0.15, 'Trays 1 and 2 unfold', 'Tray 1 is the thigh, tray 2 is the shin'],
-  [0.27, 'Document feeder splits', 'Each half lifts up to become an arm'],
-  [0.43, 'Cabinet closes into boots', 'The door half slides over the back half'],
-  [0.52, 'Side column crosses over', 'Now the chest has a pillar on each side'],
-  [0.62, 'Body slides shut', 'The front moves back 25 cm over the rear'],
-  [0.72, 'Waist pulls in', 'Side covers slide 6 cm toward the middle'],
-  [0.76, 'Head swings up', 'The touchscreen becomes the face'],
-  [0.87, 'Hands and power core', 'The imaging drum lights up'],
-]
 
 function start() {
   sound.unlock()
@@ -102,62 +103,6 @@ function doAct(name) {
   } else act = { name, t: 0, shots: 0 }
 }
 
-const pulse = (x, len, edge) => clamp(Math.min(x, len - x) / edge, 0, 1) ** 2 * (3 - 2 * clamp(Math.min(x, len - x) / edge, 0, 1))
-const LENGTH = { wave: 3.4, blast: 4.2, dance: 6.4 }
-const TUNE = [262, 330, 392, 523, 392, 330, 440, 523, 349, 440, 523, 698, 392, 494, 587, 784]
-
-// Layers an action over the standing pose.
-function applyAct(P, dt) {
-  if (!act) return
-  act.t += dt
-  const { name } = act
-  const x = act.t
-  const w = pulse(x, LENGTH[name], name === 'dance' ? 0.5 : 0.7)
-  if (name === 'wave') {
-    P.armR.out += w * (128 + 13 * Math.sin(x * 9))
-    P.armR.elbow += w * 6
-    P.armR.fore += w * -50
-    P.armR.curl *= 1 - w
-    P.look = -0.25 * w
-    P.sway += 18 * w
-  } else if (name === 'blast') {
-    const n = 9
-    const next = 0.95 + act.shots * 0.26
-    if (act.shots < n && x > next) {
-      act.shots++
-      act.kick = 1
-      fire()
-    }
-    act.kick = (act.kick ?? 0) * Math.exp(-dt * 11)
-    P.armR.flex += w * (90 - act.kick * 5)
-    P.armR.elbow += w * (-P.armR.elbow + act.kick * 6)
-    P.armR.out -= w * 9
-    P.armR.fore += w * 28
-    P.armL.flex += w * 26
-    P.armL.elbow += w * 46
-    P.lean += w * 0.03
-    P.rise -= w * 26
-    P.nod += w * 0.06
-  } else {
-    const beat = x * Math.PI * 2 * 1.25
-    if (Math.floor(x * 5) !== act.beat && x < LENGTH.dance - 0.4) {
-      act.beat = Math.floor(x * 5)
-      sound.note(TUNE[act.beat % TUNE.length])
-    }
-    P.rise -= w * (17 + 17 * Math.cos(beat * 2))
-    P.sway += w * 55 * Math.sin(beat)
-    P.turn += w * 0.13 * Math.sin(beat)
-    P.look = -0.3 * w * Math.sin(beat)
-    P.nod += w * 0.08 * Math.cos(beat * 2)
-    for (const [k, s] of [['armL', -1], ['armR', 1]]) {
-      P[k].out += w * (62 + 48 * s * Math.sin(beat))
-      P[k].elbow += w * 34
-      P[k].flex += w * 18
-    }
-  }
-  if (x >= LENGTH[name]) act = null
-}
-
 function fire() {
   root.updateMatrixWorld(true)
   const inner = parts.foreR.inner.matrixWorld
@@ -172,6 +117,7 @@ function fire() {
   const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, vx))
   paper.fire(pos, q, vx.multiplyScalar(7.5 + Math.random() * 2))
   sound.shoot()
+  thump(0.3)
 }
 
 // ------------------------------------------------------------------ console
@@ -304,7 +250,7 @@ function showTag(part, x, y) {
     p.inner.children.forEach((m) => {
       if (!m.isMesh || !m.material.emissive || m.material.transparent) return
       lit.push([m, m.material])
-      m.material = m.material.clone()
+      m.material = cloneSurface(m.material)
       m.material.emissive.set('#ff9d1f')
       m.material.emissiveIntensity = 0.32
     })
@@ -328,6 +274,7 @@ function fit() {
   const dock = $('console').offsetHeight + 24
   renderer.setPixelRatio(Math.min(devicePixelRatio, sharpness))
   renderer.setSize(w, h, false)
+  post.resize(w, h, renderer.getPixelRatio())
   camera.aspect = w / h
   camera.setViewOffset(w, h, 0, dock / 2, w, h)
   camera.updateProjectionMatrix()
@@ -347,7 +294,7 @@ function follow(dt) {
   // Arms swing overhead in the middle of the move, so step back a little further then.
   const k = clamp((t - 0.1) / 0.3, 0, 1)
   const reach = clamp(1.6 - Math.abs(t - 0.41) / 0.1, 0, 1)
-  const arms = act && act.name !== 'blast' ? pulse(act.t, LENGTH[act.name], 0.6) : 0
+  const arms = act && act.name !== 'blast' ? pulse(act.t, ACT_LENGTH[act.name], 0.6) : 0
   const h = 1.55 + k * 0.62 + reach * 0.6 + arms * 0.45
   const before = distanceFor(view.h)
   view.h += (h - view.h) * Math.min(1, dt * 2.8)
@@ -369,15 +316,15 @@ let drift = true
 controls.addEventListener('start', () => (drift = false))
 
 // ------------------------------------------------------------------ loop
-const SERVOS = [0.03, 0.13, 0.17, 0.26, 0.31, 0.38, 0.46, 0.52, 0.62, 0.72, 0.76, 0.81, 0.87]
 function crossed(a, b) {
   const [lo, hi] = a < b ? [a, b] : [b, a]
   if (SERVOS.some((x) => x > lo && x <= hi)) sound.servo(b > a)
   if (CLUNKS.some((x) => x > lo && x <= hi)) {
     sound.clunk()
     shake = Math.max(shake, 0.35)
+    thump(1)
   }
-  if (lo < 0.88 && hi >= 0.88 && b > a) sound.power()
+  if (lo < POWER_ON && hi >= POWER_ON && b > a) sound.power()
 }
 
 function frame(dt, draw = true) {
@@ -401,9 +348,14 @@ function frame(dt, draw = true) {
   }
   const d = dt * speed
   if (t === 1) {
-    walker.update(d, pose)
-    applyAct(pose, d)
+    walker.update(d, pose, walker.busy ? rig.balance(root) : null)
+    if (act && !applyAct(act, pose, d, { fire, note: sound.note })) act = null
   }
+  // Springs: the legs give a little under every jolt, and the head nods with it.
+  const dip = jolt.step(d)
+  pose.rise += dip * pose.back
+  pose.nod -= dip * 0.003
+  pose.wobble = quiver.step(d) * pose.fins
   rig.apply(pose)
   spin += d * 7 * pose.power
   parts.drum.g.rotation.x = spin
@@ -411,12 +363,13 @@ function frame(dt, draw = true) {
 
   // light
   const p = pose.power * (0.92 + 0.08 * Math.sin(time * 5))
-  M.glow.emissiveIntensity = 2.4 * p
+  M.glow.emissiveIntensity = 1.9 * p
   M.drum.emissiveIntensity = 0.9 * p
   drumGlow.emissiveIntensity = 1.9 * p
   chestLight.intensity = 0.55 * p
   room.dim(pose.power)
   face.draw(time, pose.power, act?.name ?? '', dir > 0 && t < 0.3)
+  screen.material.color.setScalar(1 + 0.45 * pose.power)
 
   paper.update(d)
   room.update(dt, camera)
@@ -428,7 +381,7 @@ function frame(dt, draw = true) {
   follow(dt)
   shake *= Math.exp(-dt * 9)
   if (shake > 0.01 && !calm) camera.position.y += Math.sin(time * 70) * 0.006 * shake
-  if (draw) renderer.render(scene, camera)
+  if (draw) post.render()
 }
 let spin = 0
 let last = performance.now()
@@ -439,12 +392,16 @@ function loop(now) {
   requestAnimationFrame(loop)
   if (paused) return
   const dt = Math.min(0.05, (now - last) / 1000)
-  // Slow device: draw fewer pixels so the movement stays smooth.
+  // Slow device: draw less so the movement stays smooth.
   late = now - last > 30 ? late + 1 : Math.max(0, late - 1)
-  if (late > 45 && sharpness > 0.75) {
+  if (late > 45 && (post.ao.enabled || sharpness > 0.75)) {
     late = 0
-    sharpness *= 0.75
-    fit()
+    // The soft shading of corners costs the most, so it goes first.
+    if (post.ao.enabled) post.ao.enabled = false
+    else {
+      sharpness *= 0.75
+      fit()
+    }
   }
   last = now
   frame(dt)
@@ -462,7 +419,7 @@ requestAnimationFrame(loop)
 
 // Test hooks used by the clearance and balance checks.
 window.robot = {
-  parts, rig, root, camera, controls, walker, paper, poseAt, stability,
+  parts, rig, root, camera, controls, walker, paper, poseAt, stability, post,
   pause: (v) => (paused = v),
   frame,
   get t() { return t },

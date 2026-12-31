@@ -7,18 +7,33 @@ export function buildRoom(scene) {
   scene.background = wall.clone()
   scene.fog = new THREE.Fog(wall.clone(), 9, 17)
 
-  const carpet = canvasTexture(512, 512, (g, w, h) => {
-    g.fillStyle = '#6f7275'
-    g.fillRect(0, 0, w, h)
-    for (let i = 0; i < 26000; i++) {
-      const k = 74 + Math.random() * 78
-      g.fillStyle = `rgba(${k},${k + 2},${k + 5},.55)`
-      g.fillRect(Math.random() * w, Math.random() * h, 1 + Math.random() * 2, 1 + Math.random() * 3)
+  // Carpet tiles, 50 cm each. Neighbours are laid a quarter turn apart, as
+  // fitters do, so the pile runs the other way and catches the light differently.
+  const TILES = 4
+  const pile = (g, w, h, shade) => {
+    const t = w / TILES
+    for (let i = 0; i < TILES; i++) for (let j = 0; j < TILES; j++) {
+      const turned = (i + j) % 2
+      g.fillStyle = shade(turned ? 0.455 : 0.44)
+      g.fillRect(i * t, j * t, t, t)
+      for (let n = 0; n < 9000; n++) {
+        const long = 2 + Math.random() * 4
+        g.fillStyle = shade(0.27 + Math.random() * 0.36, 0.55)
+        g.fillRect(i * t + Math.random() * (t - 5), j * t + Math.random() * (t - 5), turned ? long : 2.2, turned ? 2.2 : long)
+      }
+      g.strokeStyle = shade(0.3, 0.3)
+      g.lineWidth = 1
+      g.strokeRect(i * t, j * t, t, t)
     }
-  })
-  carpet.wrapS = carpet.wrapT = THREE.RepeatWrapping
-  carpet.repeat.set(16, 16)
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(24, 24).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ map: carpet, roughness: 1 }))
+  }
+  const carpet = canvasTexture(1024, 1024, (g, w, h) => pile(g, w, h, (k, a = 1) => `rgba(${k * 250},${k * 255},${k * 262},${a})`))
+  const carpetBump = canvasTexture(1024, 1024, (g, w, h) => pile(g, w, h, (k, a = 1) => `rgba(${k * 400},${k * 400},${k * 400},${a})`))
+  carpetBump.colorSpace = THREE.NoColorSpace
+  for (const t of [carpet, carpetBump]) {
+    t.wrapS = t.wrapT = THREE.RepeatWrapping
+    t.repeat.set(12, 12)
+  }
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(24, 24).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ map: carpet, bumpMap: carpetBump, bumpScale: 2.5, roughness: 1 }))
   floor.receiveShadow = true
   scene.add(floor)
 
@@ -77,7 +92,7 @@ export function buildRoom(scene) {
     m.rotation.y = r
   }
 
-  const sun = new THREE.DirectionalLight('#fff4e4', 2.5)
+  const sun = new THREE.DirectionalLight('#fff1dc', 2.5)
   sun.position.set(-3.2, 5.2, 4.2)
   sun.target.position.set(0, 0.6, 0)
   sun.castShadow = true
@@ -85,7 +100,7 @@ export function buildRoom(scene) {
   Object.assign(sun.shadow.camera, { left: -2.6, right: 2.6, top: 2.8, bottom: -2.4, near: 1, far: 13 })
   sun.shadow.bias = -0.0004
   sun.shadow.normalBias = 0.012
-  sun.shadow.radius = 5
+  sun.shadow.radius = 6
   scene.add(sun, sun.target)
   const rim = new THREE.DirectionalLight('#d5e3ff', 0.8)
   rim.position.set(3, 3, -2)
@@ -104,10 +119,10 @@ export function buildRoom(scene) {
   return {
     floor,
     dim(k) {
-      sun.intensity = 1.9 - 0.1 * k
-      rim.intensity = 0.8 + 1.4 * k
+      sun.intensity = 2.15 - 0.25 * k
+      rim.intensity = 0.8 + 1.6 * k
       for (const m of backdrop) m.color.setScalar(1 - 0.42 * k).multiply(m.userData.base)
-      scene.environmentIntensity = 0.42 - 0.1 * k
+      scene.environmentIntensity = 0.5 - 0.1 * k
       scene.background.copy(base).lerp(dark, k)
       scene.fog.color.copy(scene.background)
     },

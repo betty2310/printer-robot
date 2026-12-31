@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { J } from './model.js'
+import { J, SLOPE } from './model.js'
 
 const { PI } = Math
 const clamp01 = (x) => Math.min(1, Math.max(0, x))
@@ -16,60 +16,133 @@ const L2 = Math.hypot(J.knee.y - J.hip.y, J.knee.z - J.hip.z)
 const D1 = Math.atan2(J.knee.y - J.ankle.y, J.knee.z - J.ankle.z)
 const D2 = Math.atan2(J.knee.y - J.hip.y, J.knee.z - J.hip.z)
 
+// ------------------------------------------------------------------ sequence
+// The whole transformation as data: one row per mechanism, with the moments it
+// starts and stops moving (0 = printer, 1 = robot). The pose, the text on the
+// LCD and the servo and latch sounds are all read from this one table, so they
+// cannot drift apart.
+//   whirr: a servo is heard when the move starts
+//   lock:  something heavy reaches its stop when the move ends
+//   lag:   the right arm follows the left arm this much later
+const ARM_LAG = 0.05
+const whirr = true
+const lock = true
+const lag = true
+export const SEQUENCE = [
+  { title: 'Waking up', detail: 'The touchscreen turns on', moves: {
+    wake: [0, 0.05],
+  } },
+  { title: 'Bypass tray 5 swings back', detail: 'One hinge, three quarters of a turn', moves: {
+    pack: [0.03, 0.16, { whirr, lock }],
+  } },
+  { title: 'Trays 1 and 2 unfold', detail: 'Tray 1 is the thigh, tray 2 is the shin', moves: {
+    spread: [0.12, 0.19, { whirr, lock }],
+    back: [0.17, 0.42, { whirr, lock }], // the legs push the body up and 2 cm back
+    guard: [0.19, 0.23],
+    stand: [0.4, 0.52], // the last 6 cm, once the ankles are free
+    muscle: [0.4, 0.5],
+  } },
+  { title: 'Document feeder splits', detail: 'Each half lifts up to become an arm', moves: {
+    'arm.up': [0.25, 0.37, { whirr, lag }],
+    'arm.twist': [0.37, 0.46, { lag }],
+    'arm.down': [0.46, 0.6, { whirr, lock, lag }],
+    'arm.out': [0.5, 0.62, { lag }],
+  } },
+  { title: 'Cabinet closes into boots', detail: 'The door half slides over the back half', moves: {
+    ankle: [0.36, 0.5, { whirr }],
+    shelf: [0.44, 0.49],
+    toe: [0.47, 0.55, { lock }],
+  } },
+  { title: 'Side column crosses over', detail: 'Now the chest has a pillar on each side', moves: {
+    column: [0.5, 0.6, { whirr, lock }],
+  } },
+  { title: 'Body slides shut', detail: 'The front moves back 25 cm over the rear', moves: {
+    close: [0.62, 0.72, { whirr, lock }],
+    packIn: [0.62, 0.68],
+    shield: [0.64, 0.7],
+    columnIn: [0.7, 0.75],
+  } },
+  { title: 'Waist pulls in', detail: 'Side covers slide 6 cm toward the middle', moves: {
+    waist: [0.72, 0.78, { whirr, lock }],
+  } },
+  { title: 'Head swings up', detail: 'The touchscreen becomes the face', moves: {
+    neck: [0.74, 0.8],
+    head: [0.75, 0.86, { whirr, lock }],
+    flaps: [0.75, 0.8],
+  } },
+  { title: 'Hands and power core', detail: 'The imaging drum lights up', moves: {
+    drum: [0.79, 0.86],
+    'arm.hand': [0.8, 0.87, { whirr }],
+    power: [0.82, 0.92],
+    'arm.fore': [0.84, 0.94],
+    'arm.elbow': [0.86, 0.96],
+    brow: [0.86, 0.9, { whirr, lock }],
+    ears: [0.86, 0.91],
+    'arm.curl': [0.88, 0.94],
+    fins: [0.89, 0.95],
+    dip: [0.9, 0.94], // the knees take the weight, then push back up
+    recover: [0.94, 1],
+  } },
+]
+
+const TRACKS = Object.assign({}, ...SEQUENCE.map((s) => s.moves))
+for (const [key, [from, to]] of Object.entries(TRACKS)) {
+  if (!(from >= 0 && to <= 1 && from < to)) throw new Error('Bad timing for ' + key)
+}
+const starts = (key, [from, , o = {}]) => (o.lag && key.startsWith('arm.') ? [from, from + ARM_LAG] : [from])
+const ends = (key, [, to, o = {}]) => (o.lag && key.startsWith('arm.') ? [to, to + ARM_LAG] : [to])
+const moments = (flag, at) =>
+  [...new Set(Object.entries(TRACKS).filter(([, m]) => m[2]?.[flag]).flatMap(([k, m]) => at(k, m)))].sort((a, b) => a - b)
+
+// [start, title, detail] of each stage, in the order they begin.
+export const STAGES = SEQUENCE.map((s) => [Math.min(...Object.values(s.moves).map((m) => m[0])), s.title, s.detail]).sort((a, b) => a[0] - b[0])
+export const SERVOS = moments('whirr', starts)
 // Times at which something heavy locks into place, used for sound and shake.
-export const CLUNKS = [0.16, 0.2, 0.42, 0.55, 0.6, 0.72, 0.78, 0.86, 0.9]
+export const CLUNKS = moments('lock', ends)
+export const POWER_ON = TRACKS.power[0] + 0.6 * (TRACKS.power[1] - TRACKS.power[0])
+
+// How far the big mechanisms travel, in mm.
+const TRAVEL = { rise: 560, stand: 62, dip: 34, ankle: 192 }
 
 // Every joint value of the machine at transformation time t (0 = printer, 1 = robot).
 export function poseAt(t) {
-  const arm = (d) => {
-    const up = seg(t, 0.25 + d, 0.37 + d)
-    const down = seg(t, 0.46 + d, 0.6 + d)
+  const at = (key, late = 0) => {
+    const [from, to, o] = TRACKS[key]
+    const d = o?.lag ? late : 0
+    return seg(t, from + d, to + d)
+  }
+  const arm = (late) => {
+    const up = at('arm.up', late)
+    const down = at('arm.down', late)
     return {
       crank: up * 90 + down * 90, // about the deck edge
       drop: down * 90, // shoulder: straight up → hanging
-      twist: seg(t, 0.37 + d, 0.46 + d) * 180,
-      out: seg(t, 0.5 + d, 0.62 + d) * 13,
+      twist: at('arm.twist', late) * 180,
+      out: at('arm.out', late) * 13,
       flex: 0,
-      elbow: seg(t, 0.86, 0.96) * 24,
-      fore: seg(t, 0.84, 0.94) * -28,
-      hand: seg(t, 0.8, 0.87),
-      curl: seg(t, 0.88, 0.94) * 0.75,
+      elbow: at('arm.elbow') * 24,
+      fore: at('arm.fore') * -28,
+      hand: at('arm.hand'),
+      curl: at('arm.curl') * 0.75,
     }
   }
-  const settle = seg(t, 0.9, 0.94) * (1 - seg(t, 0.94, 1))
-  return {
-    wake: seg(t, 0, 0.05),
-    pack: seg(t, 0.03, 0.16),
-    packIn: seg(t, 0.62, 0.68),
-    spread: seg(t, 0.12, 0.19),
-    guard: seg(t, 0.19, 0.23),
-    muscle: seg(t, 0.4, 0.5),
-    rise: seg(t, 0.17, 0.42) * 560 + seg(t, 0.4, 0.52) * 62 - settle * 34,
-    back: seg(t, 0.17, 0.42),
-    ankle: seg(t, 0.36, 0.5) * 192,
-    toe: seg(t, 0.47, 0.55),
-    shelf: seg(t, 0.44, 0.49),
-    column: seg(t, 0.5, 0.6),
-    columnIn: seg(t, 0.7, 0.75),
-    close: seg(t, 0.62, 0.72),
-    waist: seg(t, 0.72, 0.78),
-    flaps: seg(t, 0.75, 0.8),
-    drum: seg(t, 0.79, 0.86),
-    power: seg(t, 0.82, 0.92),
-    neck: seg(t, 0.74, 0.8),
-    head: seg(t, 0.75, 0.86),
-    brow: seg(t, 0.86, 0.9),
-    ears: seg(t, 0.86, 0.91),
-    shield: seg(t, 0.64, 0.7),
+  const P = {}
+  for (const key of Object.keys(TRACKS)) if (!key.startsWith('arm.')) P[key] = at(key)
+  const settle = P.dip * (1 - P.recover)
+  return Object.assign(P, {
+    rise: P.back * TRAVEL.rise + P.stand * TRAVEL.stand - settle * TRAVEL.dip,
+    ankle: P.ankle * TRAVEL.ankle,
+    // Offsets that walking, acting and the springs add on top of the standing pose.
     look: 0,
     nod: 0,
     lean: 0,
     sway: 0,
     shift: 0,
     turn: 0,
+    wobble: 0,
     armL: arm(0),
-    armR: arm(0.05),
-  }
+    armR: arm(ARM_LAG),
+  })
 }
 
 const v = () => new THREE.Vector3()
@@ -79,6 +152,8 @@ const EZ = new THREE.Vector3(0, 0, 1)
 const q1 = new THREE.Quaternion()
 const q2 = new THREE.Quaternion()
 const q3 = new THREE.Quaternion()
+const SCREEN_AXIS = new THREE.Vector3(0, Math.cos(SLOPE), Math.sin(SLOPE)) // straight out of the touchscreen
+const FIN_RAISE = 1.02 // radians
 
 export class Rig {
   constructor(parts) {
@@ -121,7 +196,6 @@ export class Rig {
       foot.quaternion.setFromAxisAngle(EY, f.yaw)
       this.soleYaw[side] = f.yaw
       this.move('toe' + side, 0, 0, -240 * P.toe)
-      this.move('guard' + side, s * 5 * P.guard)
       this.move('calf' + side, 0, 52 * P.muscle)
       this.move('ham' + side, 0, -46 * P.muscle)
       this.leg(side, s, spread, P, foot, body, f.yaw)
@@ -155,6 +229,9 @@ export class Rig {
     p.brow.g.rotation.x = 0.42 * P.brow
     p.earL.g.rotation.z = 0.5 * P.ears
     p.earR.g.rotation.z = -0.5 * P.ears
+    // Fins turn about the line through the screen, and keep quivering after a jolt.
+    p.finL.g.quaternion.setFromAxisAngle(SCREEN_AXIS, -(FIN_RAISE * P.fins + P.wobble))
+    p.finR.g.quaternion.setFromAxisAngle(SCREEN_AXIS, FIN_RAISE * P.fins - P.wobble)
     this.move('shield', 58 * P.shield, 0, 123 * P.shield)
   }
 
@@ -191,9 +268,12 @@ export class Rig {
     const K = A.clone().addScaledVector(u, L1 * cosA).addScaledVector(f, L1 * sinA)
     const X = u.clone().cross(f).normalize()
     const shin = K.clone().sub(A)
-    // Sprung ankle guards open further when the leg leans out over them.
+    // Sprung ankle guards: when the leg leans out over one, it opens further and
+    // its hinge slides outward on a short rail to make room.
     const lean = Math.atan2(shin.x * Math.cos(footYaw) - shin.z * Math.sin(footYaw), shin.y)
-    this.p['guard' + side].g.rotation.z = -s * P.guard * (0.48 + Math.max(0, s * lean) * 1.7)
+    const over = Math.min(0.3, Math.max(0, s * lean))
+    const guard = this.move('guard' + side, s * P.guard * (5 + 170 * over))
+    guard.rotation.z = -s * P.guard * (0.48 + 1.7 * over)
     if (foot.position.y > 0) {
       // A boot in the air hangs from its ankle and tips along with the shin.
       const free = Math.min(1, foot.position.y / 30)
