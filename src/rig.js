@@ -3,10 +3,12 @@ import { J, SLOPE } from './model.js'
 
 const { PI } = Math
 const clamp01 = (x) => Math.min(1, Math.max(0, x))
-const lerp = (a, b, t) => a + (b - a) * t
 // Quintic ease: zero speed and zero acceleration at both ends, like a real servo.
 const ease = (t) => t * t * t * (t * (6 * t - 15) + 10)
-const seg = (t, a, b) => ease(clamp01((t - a) / (b - a)))
+// Bias the clock before easing. Covers clear early; heavy rails take longer
+// to accelerate. Both still come to rest exactly at the latch time.
+const quick = (u) => ease(u + 0.55 * u * (1 - u))
+const heavy = (u) => ease(u - 0.4 * u * (1 - u))
 
 export const SOLE = { half: 147, back: -100, front: 278 } // boot sole around the ankle
 export const CENTER = new THREE.Vector3(0, 0, -150) // turning point of the standing robot, in printer coordinates
@@ -33,12 +35,12 @@ export const SEQUENCE = [
     wake: [0, 0.05],
   } },
   { title: 'Bypass tray 5 swings back', detail: 'One hinge, three quarters of a turn', moves: {
-    pack: [0.03, 0.16, { whirr, lock }],
+    pack: [0.03, 0.16, { whirr, lock, profile: heavy }],
   } },
   { title: 'Trays 1 and 2 unfold', detail: 'Tray 1 is the thigh, tray 2 is the shin', moves: {
     spread: [0.12, 0.19, { whirr, lock }],
     back: [0.17, 0.42, { whirr, lock }], // the legs push the body up and 2 cm back
-    guard: [0.19, 0.23],
+    guard: [0.19, 0.23, { profile: quick }],
     stand: [0.4, 0.52], // the last 6 cm, once the ankles are free
     muscle: [0.4, 0.5],
   } },
@@ -57,7 +59,7 @@ export const SEQUENCE = [
     column: [0.5, 0.6, { whirr, lock }],
   } },
   { title: 'Body slides shut', detail: 'The front moves back 25 cm over the rear', moves: {
-    close: [0.62, 0.72, { whirr, lock }],
+    close: [0.62, 0.72, { whirr, lock, profile: heavy, after: 'column' }],
     packIn: [0.62, 0.68],
     shield: [0.64, 0.7],
     columnIn: [0.7, 0.75],
@@ -66,28 +68,30 @@ export const SEQUENCE = [
     waist: [0.72, 0.78, { whirr, lock }],
   } },
   { title: 'Head swings up', detail: 'The touchscreen becomes the face', moves: {
-    neck: [0.74, 0.8],
-    head: [0.75, 0.86, { whirr, lock }],
-    flaps: [0.75, 0.8],
+    neck: [0.74, 0.8, { profile: quick }],
+    head: [0.76, 0.86, { whirr, lock, profile: heavy }],
+    flaps: [0.75, 0.8, { profile: quick }],
   } },
   { title: 'Hands and power core', detail: 'The imaging drum lights up', moves: {
-    drum: [0.79, 0.86],
-    'arm.hand': [0.8, 0.87, { whirr }],
+    drum: [0.805, 0.875, { whirr, lock, after: 'flaps' }],
+    'arm.hand': [0.79, 0.86, { whirr, lag }],
     power: [0.82, 0.92],
     'arm.fore': [0.84, 0.94],
     'arm.elbow': [0.86, 0.96],
     brow: [0.86, 0.9, { whirr, lock }],
     ears: [0.86, 0.91],
-    'arm.curl': [0.88, 0.94],
-    fins: [0.89, 0.95],
+    'arm.curl': [0.865, 0.935, { lag, after: 'arm.hand' }],
+    fins: [0.89, 0.95, { profile: quick, after: 'head' }],
     dip: [0.9, 0.94], // the knees take the weight, then push back up
     recover: [0.94, 1],
   } },
 ]
 
 const TRACKS = Object.assign({}, ...SEQUENCE.map((s) => s.moves))
-for (const [key, [from, to]] of Object.entries(TRACKS)) {
-  if (!(from >= 0 && to <= 1 && from < to)) throw new Error('Bad timing for ' + key)
+for (const [key, [from, to, options]] of Object.entries(TRACKS)) {
+  if (!(from >= 0 && to + (options?.lag ? ARM_LAG : 0) <= 1 && from < to)) throw new Error('Bad timing for ' + key)
+  const before = options?.after
+  if (before && !(TRACKS[before]?.[1] <= from)) throw new Error(`${before} must finish before ${key}`)
 }
 const starts = (key, [from, , o = {}]) => (o.lag && key.startsWith('arm.') ? [from, from + ARM_LAG] : [from])
 const ends = (key, [, to, o = {}]) => (o.lag && key.startsWith('arm.') ? [to, to + ARM_LAG] : [to])
@@ -109,7 +113,8 @@ export function poseAt(t) {
   const at = (key, late = 0) => {
     const [from, to, o] = TRACKS[key]
     const d = o?.lag ? late : 0
-    return seg(t, from + d, to + d)
+    const profile = o?.profile ?? ease
+    return profile(clamp01((t - (from + d)) / (to - from)))
   }
   const arm = (late) => {
     const up = at('arm.up', late)
@@ -122,8 +127,8 @@ export function poseAt(t) {
       flex: 0,
       elbow: at('arm.elbow') * 24,
       fore: at('arm.fore') * -28,
-      hand: at('arm.hand'),
-      curl: at('arm.curl') * 0.75,
+      hand: at('arm.hand', late),
+      curl: at('arm.curl', late) * 0.75,
     }
   }
   const P = {}
@@ -155,6 +160,36 @@ const q3 = new THREE.Quaternion()
 const SCREEN_AXIS = new THREE.Vector3(0, Math.cos(SLOPE), Math.sin(SLOPE)) // straight out of the touchscreen
 const FIN_RAISE = 1.02 // radians
 
+// Independent drives, in the parent's coordinate system. Keep signed travel
+// (especially the tray's long turn) rather than interpolating orientations.
+const rail = (part, axis, travel, track) => ({ part, axis, travel, track, unit: 'mm' })
+const hinge = (part, axis, travel, track) => ({ part, axis, travel, track, unit: '°' })
+export const JOINTS = [
+  hinge('pack', 'y', -270, 'pack'), rail('pack', 'x', 30, 'packIn'),
+  rail('bodyF', 'z', -246, 'close'),
+  rail('columnR', 'x', 498, 'column'), rail('columnR', 'z', 70, 'columnIn'),
+  rail('shelfR', 'y', 78, 'shelf'), rail('shelfF', 'y', 78, 'shelf'),
+  hinge('flapT', 'x', -90, 'flaps'), hinge('flapB', 'x', 90, 'flaps'),
+  rail('drum', 'z', 165, 'drum'),
+  rail('neck0', 'y', 34, 'neck'), rail('neck1', 'y', 24, 'neck'), rail('neck2', 'y', 24, 'neck'),
+  hinge('brow', 'x', THREE.MathUtils.radToDeg(0.42), 'brow'),
+  ...['L', 'R'].flatMap((side) => {
+    const sign = side === 'L' ? 1 : -1
+    return [
+      rail('waist' + side + 'F', 'x', sign * 60, 'waist'), rail('waist' + side + 'R', 'x', sign * 60, 'waist'),
+      rail('toe' + side, 'z', -240, 'toe'), rail('calf' + side, 'y', 52, 'muscle'), rail('ham' + side, 'y', -46, 'muscle'),
+      hinge('ear' + side, 'z', sign * THREE.MathUtils.radToDeg(0.5), 'ears'),
+      hinge('crank' + side, 'z', sign * 180, (p) => p['arm' + side].crank / 180),
+      rail('hand' + side, 'x', sign * 158, (p) => p['arm' + side].hand),
+    ]
+  }),
+]
+
+export function jointValue(joint, pose) {
+  const { track, travel } = joint
+  return travel * clamp01(typeof track === 'function' ? track(pose) : pose[track])
+}
+
 export class Rig {
   constructor(parts) {
     this.p = parts
@@ -176,10 +211,17 @@ export class Rig {
     return { x: local.x + CENTER.x + place.x, z: local.z + CENTER.z + place.z, yaw: place.yaw, lift: 0 }
   }
 
-  apply(P) {
+  apply(P, override) {
     const { p, place } = this
     const D = PI / 180
     const spread = P.spread * SPREAD
+    for (const joint of JOINTS) {
+      const { part, axis, travel, unit } = joint
+      const { g, pivot } = p[part]
+      const value = override?.joint === joint ? travel * clamp01(override.value / travel) : jointValue(joint, P)
+      if (unit === '°') g.rotation[axis] = value * D
+      else g.position[axis] = pivot[axis] + value
+    }
 
     // Body: planted feet carry it, so it only moves as far as the legs can push it.
     const body = p.bodyR.g
@@ -195,26 +237,9 @@ export class Rig {
       foot.position.set(f.x, f.lift, f.z)
       foot.quaternion.setFromAxisAngle(EY, f.yaw)
       this.soleYaw[side] = f.yaw
-      this.move('toe' + side, 0, 0, -240 * P.toe)
-      this.move('calf' + side, 0, 52 * P.muscle)
-      this.move('ham' + side, 0, -46 * P.muscle)
       this.leg(side, s, spread, P, foot, body, f.yaw)
       this.arm(side, s, P['arm' + side], D)
     }
-
-    this.move('bodyF', 0, 0, -246 * P.close)
-    this.move('pack', 30 * P.packIn, 0, 0).rotation.y = -1.5 * PI * P.pack
-    this.move('columnR', 498 * P.column, 0, 70 * P.columnIn)
-    this.move('shelfR', 0, 78 * P.shelf)
-    this.move('shelfF', 0, 78 * P.shelf)
-    for (const e of ['F', 'R']) {
-      this.move('waistL' + e, 60 * P.waist)
-      this.move('waistR' + e, -60 * P.waist)
-    }
-    p.flapT.g.rotation.x = -PI / 2 * P.flaps
-    p.flapB.g.rotation.x = PI / 2 * P.flaps
-    this.move('drum', 0, 0, 165 * P.drum)
-    for (let i = 0; i < 3; i++) this.move('neck' + i, 0, (i ? 24 : 34) * P.neck)
 
     // Head: two side links swing it up while it turns level to look forward.
     const link = p.headLink
@@ -226,9 +251,6 @@ export class Rig {
     q1.setFromAxisAngle(EY, P.look * P.head)
     q2.setFromAxisAngle(EX, 67.9 * D * P.head + P.nod)
     head.quaternion.copy(q1).multiply(q2)
-    p.brow.g.rotation.x = 0.42 * P.brow
-    p.earL.g.rotation.z = 0.5 * P.ears
-    p.earR.g.rotation.z = -0.5 * P.ears
     // Fins turn about the line through the screen, and keep quivering after a jolt.
     p.finL.g.quaternion.setFromAxisAngle(SCREEN_AXIS, -(FIN_RAISE * P.fins + P.wobble))
     p.finR.g.quaternion.setFromAxisAngle(SCREEN_AXIS, FIN_RAISE * P.fins - P.wobble)
@@ -237,7 +259,6 @@ export class Rig {
 
   arm(side, s, A, D) {
     const { p } = this
-    p['crank' + side].g.quaternion.setFromAxisAngle(EZ, -s * A.crank * D)
     const upper = p['upper' + side].g
     upper.quaternion
       .setFromAxisAngle(EX, A.flex * D)
@@ -245,7 +266,6 @@ export class Rig {
       .multiply(q2.setFromAxisAngle(EX, -s * A.twist * D))
     p['elbow' + side].g.quaternion.setFromAxisAngle(EY, -s * A.elbow * D)
     p['fore' + side].g.quaternion.setFromAxisAngle(EX, A.fore * D)
-    this.move('hand' + side, -s * 158 * A.hand)
     p['fingerA' + side].g.quaternion.setFromAxisAngle(EZ, s * A.curl * 1.5)
     p['fingerB' + side].g.quaternion.setFromAxisAngle(EZ, s * A.curl * 1.8)
     p['thumb' + side].g.quaternion.setFromAxisAngle(EZ, s * A.curl * 0.9)
@@ -259,6 +279,11 @@ export class Rig {
     this.hip[side].copy(H)
     const u = H.clone().sub(A)
     const d = Math.min(u.length(), (L1 + L2) * 0.9995)
+    // Drive the 24:16 pair from the included knee angle, even when scrubbing.
+    const bend = Math.acos(THREE.MathUtils.clamp((L1 * L1 + L2 * L2 - d * d) / (2 * L1 * L2), -1, 1))
+    const [wheel, pinion] = this.p['shin' + side].gears
+    wheel.rotation.z = s * bend
+    pinion.rotation.z = PI / 16 - wheel.rotation.z * 24 / 16
     u.normalize()
     // The boot shaft holds the shin straight, so turning happens at the hip.
     const f = new THREE.Vector3(Math.sin(footYaw), 0, Math.cos(footYaw))
@@ -320,11 +345,12 @@ export class Rig {
   }
 
   // Corners of each boot sole that is on the floor, in world mm.
-  soles(P) {
+  soles() {
     const out = []
-    const front = lerp(518, SOLE.front, P.toe)
     for (const side of ['L', 'R']) {
       const g = this.p['foot' + side].g
+      const toe = this.p['toe' + side]
+      const front = 518 + toe.g.position.z - toe.pivot.z
       if ((this.feet?.[side].lift ?? 0) > 0) continue
       out.push([[-SOLE.half, SOLE.back], [SOLE.half, SOLE.back], [SOLE.half, front], [-SOLE.half, front]].map(([x, z]) => {
         const c = Math.cos(this.soleYaw[side])

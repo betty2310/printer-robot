@@ -7,10 +7,10 @@ export function worstOverlaps(parts, root, tolerance = 4) {
   const inv = new THREE.Matrix4().copy(root.matrixWorld).invert()
   const bodies = Object.values(parts).filter((p) => p.boxes.length).map((p) => ({
     name: p.name,
-    boxes: p.boxes.map(({ m, h }) => {
+    boxes: p.boxes.map(({ m, h, mates }) => {
       const w = new THREE.Matrix4().multiplyMatrices(inv, p.inner.matrixWorld).multiply(m)
       const axes = [0, 1, 2].map((i) => new THREE.Vector3().setFromMatrixColumn(w, i).normalize())
-      return { c: new THREE.Vector3().setFromMatrixPosition(w), axes, h: [h.x, h.y, h.z], r: h.length() }
+      return { c: new THREE.Vector3().setFromMatrixPosition(w), axes, h: [h.x, h.y, h.z], r: h.length(), mates }
     }),
   }))
   const hits = []
@@ -21,12 +21,11 @@ export function worstOverlaps(parts, root, tolerance = 4) {
       for (const a of bodies[i].boxes) for (const b of bodies[j].boxes) {
         const d = penetration(a, b)
         if (d > worst) {
+          if (a.mates?.includes(bodies[j].name) || b.mates?.includes(bodies[i].name)) continue
           worst = d
           where = a.c.toArray().map(Math.round) + ' / ' + b.c.toArray().map(Math.round)
         }
       }
-      // Lift plates sit inside their hollow trays by design.
-      if (/^(shin|thigh)(.)\+(calf|ham)\2$/.test(bodies[i].name + '+' + bodies[j].name)) continue
       if (worst > tolerance) hits.push({ pair: bodies[i].name + '+' + bodies[j].name, depth: +worst.toFixed(1), where })
     }
   }

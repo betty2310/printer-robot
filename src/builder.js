@@ -57,20 +57,33 @@ export class Builder {
     const c = new THREE.Vector3((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2)
     geo.translate(c.x, c.y, c.z)
     this.add(mat, geo)
-    if (solid) {
-      const m = new THREE.Matrix4().makeTranslation(c.x, c.y, c.z)
-      if (this.matrix) m.premultiply(this.matrix)
-      this.cur.boxes.push({ m, h: new THREE.Vector3(s[0] / 2, s[1] / 2, s[2] / 2) })
-    }
+    if (solid) this.proxy(c, s)
     return this
   }
 
-  cyl(mat, [x, y, z], r, len, axis = 'x', { r2 = r, seg = 28 } = {}) {
+  proxy(center, size) {
+    const m = new THREE.Matrix4().setPosition(center)
+    if (this.matrix) m.premultiply(this.matrix)
+    // Mirrored feeder pieces have descending z extents, but SAT needs positive radii.
+    this.cur.boxes.push({ m, h: new THREE.Vector3(...size.map(Math.abs)).multiplyScalar(0.5) })
+  }
+
+  // Only this proxy receives the named inserts, not the rest of the part.
+  mates(...names) {
+    this.cur.boxes.at(-1).mates = names
+    return this
+  }
+
+  cyl(mat, [x, y, z], r, len, axis = 'x', { r2 = r, seg = 28, solid = false } = {}) {
     const geo = new THREE.CylinderGeometry(r2, r, len, seg)
     if (axis === 'x') geo.rotateZ(-Math.PI / 2)
     if (axis === 'z') geo.rotateX(Math.PI / 2)
     geo.translate(x, y, z)
     this.add(mat, geo)
+    if (solid) {
+      const diameter = 2 * Math.max(r, r2)
+      this.proxy(new THREE.Vector3(x, y, z), ['x', 'y', 'z'].map((a) => a === axis ? len : diameter))
+    }
     return this
   }
 

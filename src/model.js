@@ -25,9 +25,31 @@ const hump = (x) => 630 + 94 * smooth(-175, 40, x)
 const slopeFrame = (x) =>
   new THREE.Matrix4().makeTranslation(x, 1040, 236).multiply(new THREE.Matrix4().makeRotationX(SLOPE))
 
+// Three millimetres of pitch diameter per tooth. The relieved roots leave
+// space for the opposite tooth tips, and the drilled web exposes the backing.
+function spur(teeth) {
+  const radius = teeth * 1.5
+  const points = []
+  for (let i = 0; i < teeth; i++) {
+    for (const [offset, r] of [[-0.28, radius - 4.1], [-0.1, radius + 2.6], [0.1, radius + 2.6], [0.28, radius - 4.1]]) {
+      const a = (i + offset) * 2 * Math.PI / teeth
+      points.push(new THREE.Vector2(r * Math.cos(a), r * Math.sin(a)))
+    }
+  }
+  const outline = new THREE.Shape(points)
+  for (let i = 0; i < 6; i++) {
+    const a = i * Math.PI / 3
+    const hole = new THREE.Path()
+    hole.absarc(radius * 0.58 * Math.cos(a), radius * 0.58 * Math.sin(a), radius * 0.14, 0, 2 * Math.PI, true)
+    outline.holes.push(hole)
+  }
+  return new THREE.ExtrudeGeometry(outline, { depth: 5, bevelSegments: 1, bevelSize: 0.35, bevelThickness: 0.45, curveSegments: 5 })
+}
+
 export function buildModel(b, faceTexture) {
   const L = makeLabels()
   const { box, cyl } = { box: b.box.bind(b), cyl: b.cyl.bind(b) }
+  const wheel = spur(24), pinion = spur(16)
 
   // ---------------------------------------------------------------- cabinet → boots
   for (const [side, s] of [['L', -1], ['R', 1]]) {
@@ -96,7 +118,7 @@ export function buildModel(b, faceTexture) {
 
     b.part('shin' + side, null, [s * J.ankle.x, J.ankle.y, J.ankle.z], { label: 'Paper tray 2', role: 'shins', mass: 4.1 })
     drawer(M.beige, 303, 382)
-    box(M.beige, X(8, 280), [306, 382], [20, 298], 4)
+    box(M.beige, X(8, 280), [306, 382], [20, 298], 4).mates('calf' + side) // hollow lift-plate tray
     box(M.dark, X(62, 238), [306, 380], [-268, 20], 4) // narrow enough to lean inside the boot
     // Side skin, cut on a slant so that it becomes calf armour.
     // It is thinner than the guard behind it, to slip past the rim of the boot.
@@ -104,8 +126,24 @@ export function buildModel(b, faceTexture) {
     b.cur.boxes.push(solid(...X(290, 298).sort((a, c) => a - c), 303, 469, 28, 296))
     // Underside of the drawer, which becomes the front of the shin.
     box(M.blue, X(42, 246), [282, 308], [28, 184], 9)
-    box(M.beigeDark, X(74, 214), [276, 290], [44, 166], 6)
-    box(M.glow, X(138, 150), [273.5, 280], [58, 152], 2, false)
+    // The enclosed drive faces down into the cabinet when the drawer is shut.
+    box(M.dark, X(60, 228), [279, 290], [44, 166], 6, false)
+    b.cur.boxes.push(solid(...X(60, 228).sort((a, c) => a - c), 268, 290, 44, 166))
+    box(M.glow, X(93, 195), [276, 280], [151, 156], 1, false)
+    const gears = []
+    for (const [x, geo, material] of [[116, wheel, M.steel], [176, pinion, M.brass]]) {
+      const mesh = new THREE.Mesh(geo, material)
+      mesh.position.set(s * x, 278, 100)
+      mesh.rotation.x = Math.PI / 2
+      mesh.castShadow = mesh.receiveShadow = true
+      b.cur.inner.add(mesh)
+      gears.push(mesh)
+      cyl(M.dark, [s * x, 273, 100], 10, 10, 'y', { seg: 20 })
+      cyl(M.steel, [s * x, 269, 100], 7, 4, 'y', { seg: 6 })
+      cyl(M.rubber, [s * x, 267, 100], 3, 1, 'y', { seg: 6 })
+    }
+    b.cur.gears = gears
+    for (const x of [70, 218]) for (const z of [55, 155]) cyl(M.steel, [s * x, 279, z], 4, 3, 'y', { seg: 6 })
     box(M.blue, X(26, 262), [301.5, 308], [196, 286], 4, false)
     b.decal(L.hazard, [s * 144, 301.2, 241], 200, 25, '-y')
     for (const x of [40, 248]) cyl(M.steel, [s * x, 300.6, 241], 5, 3, 'y')
@@ -114,7 +152,11 @@ export function buildModel(b, faceTexture) {
       cyl(M.steel, [s * x, 298, -100], 7, 180, 'z')
     }
     cyl(M.steel, [s * 150, J.ankle.y, J.ankle.z], 24, 216, 'x')
-    cyl(M.steel, [s * 145, J.knee.y, J.knee.z - 7], 7, 270, 'x')
+    cyl(M.steel, [s * 150, J.knee.y, J.knee.z], 6, 260, 'x')
+    for (const x of [62, 238]) {
+      cyl(M.dark, [s * x, J.knee.y, J.knee.z], 11, 56, 'x')
+      for (const d of [-21, 21]) cyl(M.steel, [s * (x + d), J.knee.y, J.knee.z], 12, 6, 'x')
+    }
     // Paper-size guides behind the tray, seen as calf pistons.
     for (const x of [90, 200]) cyl(M.dark, [s * x, 378, 60], 12, 190, 'z')
     if (s < 0) b.decal(L.t2, [-205, 352, 320.8], 74, 25)
@@ -126,17 +168,29 @@ export function buildModel(b, faceTexture) {
 
     b.part('thigh' + side, null, [s * J.hip.x, J.hip.y, J.hip.z], { label: 'Paper tray 1', role: 'thighs', mass: 3.1 })
     drawer(M.beige, 387, 467)
-    box(M.beige, X(8, 280), [389, 466], [-52, 298], 4)
+    box(M.beige, X(8, 280), [389, 466], [-52, 298], 4).mates('ham' + side) // hollow lift-plate tray
     box(M.dark, X(62, 130), [392, 464], [-168, -52], 6)
     cyl(M.steel, [s * 66, J.hip.y, J.hip.z], 26, 130, 'x')
+    for (const x of [100, 200]) cyl(M.dark, [s * x, J.knee.y, J.knee.z], 11, 18, 'x')
     // Top of the drawer, which becomes the front of the thigh.
-    box(M.blue, X(34, 228), [460, 478], [20, 250], 8)
+    box(M.blue, X(54, 228), [460, 478], [20, 250], 8)
     box(M.beigeDark, X(58, 204), [472, 484], [44, 190], 5)
     box(M.glow, X(76, 84), [482, 485.6], [60, 174], 1.5, false)
     box(M.glow, X(178, 186), [482, 485.6], [60, 174], 1.5, false)
-    b.decal(L.hazard, [s * 131, 478.5, 224], 170, 21, 'y')
+    b.decal(L.hazard, [s * 141, 478.5, 224], 150, 21, 'y')
     b.decal(s < 0 ? L.unitL : L.unitR, [s * 131, 484.5, 117], 78, 24, 'y')
-    for (const x of [46, 216]) for (const z of [34, 236]) cyl(M.steel, [s * x, 478.4, z], 5, 3, 'y')
+    for (const x of [66, 216]) for (const z of [34, 236]) cyl(M.steel, [s * x, 478.4, z], 5, 3, 'y')
+    // Twin harness fastened to the tray, with crimped ends and a saddle clamp.
+    for (const [x, mat] of [[21, M.rubber], [35, M.warn]]) {
+      const path = new THREE.CatmullRomCurve3([[x, 474, 49], [x, 474, 76], [x + 5, 475, 122], [x + 5, 475, 168], [x, 474, 220]]
+        .map(([u, y, z]) => new THREE.Vector3(s * u, y, z)))
+      b.add(mat, new THREE.TubeGeometry(path, 18, 5, 8))
+      for (const z of [52, 217]) cyl(M.steel, [s * x, 474, z], 6.5, 12, 'z', { seg: 10 })
+    }
+    for (const z of [38, 231]) box(M.dark, X(12, 44), [463, 483], [z - 9, z + 9], 2, false)
+    box(M.steel, X(13, 53), [480, 483], [139, 148], 1, false)
+    for (const x of [16, 50]) cyl(M.steel, [s * x, 475, 144], 3, 19, 'y', { seg: 6 })
+    b.cur.boxes.push(solid(...X(12, 53).sort((a, c) => a - c), 466, 485, 29, 240))
     for (const x of [70, 216]) cyl(M.steel, [s * x, 392, 90], 9, 240, 'z')
     if (s < 0) b.decal(L.t1, [-205, 437, 320.8], 74, 25)
   }
@@ -211,8 +265,16 @@ export function buildModel(b, faceTexture) {
   b.part('flapB', 'bodyR', [0, 768, -218], { ...flap, com: [0, 800, -218] })
   box(M.navy, [-176, 176], [768, 836], [-219, -214], 1.5)
   b.part('drum', 'bodyR', [0, 836, -270], { label: 'Imaging drum', role: 'power core', mass: 2 })
-  cyl(M.drum, [0, 836, -270], 34, 300, 'x', { seg: 40 })
-  for (const x of [-160, 160]) cyl(M.steel, [x, 836, -270], 42, 14, 'x', { seg: 40 })
+  cyl(M.drum, [0, 836, -270], 34, 300, 'x', { seg: 40, solid: true })
+  for (const s of [-1, 1]) {
+    cyl(M.steel, [s * 160, 836, -270], 42, 14, 'x', { seg: 40, solid: true })
+    cyl(M.brass, [s * 150, 836, -270], 40, 6, 'x', { seg: 40 })
+    cyl(M.dark, [s * 162, 836, -270], 42.5, 3, 'x', { seg: 40 })
+    for (let i = 0; i < 12; i++) {
+      const a = i * Math.PI / 6
+      cyl(M.dark, [s * 167, 836 + 33 * Math.sin(a), -270 + 33 * Math.cos(a)], 3, 2, 'x', { seg: 6 })
+    }
+  }
   for (const x of [-100, -50, 0, 50, 100]) cyl(M.dark, [x, 836, -270], 37, 6, 'x', { seg: 40 })
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2
@@ -282,10 +344,13 @@ export function buildModel(b, faceTexture) {
   b.decal(L.service, [-249, 716, 322.8], 60, 40)
   b.decal(L.caution, [-249, 668, 322.8], 22, 22)
   // scanner deck, front shell
-  box(M.navy, [-298, 298], [940, 945], [-16, 300], 1)
+  // Ear strips seat in the floor of the screen bay. The links and telescoping
+  // post pass through the lid; the other walls still check against them.
+  const post = ['neck0', 'neck1', 'neck2']
+  box(M.navy, [-298, 298], [940, 945], [-16, 300], 1).mates('earL', 'earR')
   box(M.beige, [-298, -293], [940, 1040], [-16, 250], 2)
   box(M.blue, [293, 298], [940, 1032], [-16, 250], 2)
-  box(M.beige, [-298, 298], [1034, 1040], [0, 204], 2)
+  box(M.beige, [-298, 298], [1034, 1040], [0, 204], 2).mates('headLink', ...post)
   box(M.beige, [-298, -142], [1034, 1040], [202, 236], 2)
   box(M.beige, [106, 298], [1034, 1040], [202, 236], 2)
   box(M.glass, [-215, 215], [1039, 1041], [0, 150], 1, false)
@@ -299,7 +364,11 @@ export function buildModel(b, faceTexture) {
   b.extrudeX(M.blue, lip, -138.5, 68.5)
   b.extrudeX(M.blue, wedge, 68, 298, 3)
   box(M.dark, [-138, 68], [930, 935], [232, 378], 1, false)
-  b.cur.boxes.push(solid(-298, -140, 930, 975, 236, 386), solid(70, 298, 930, 975, 236, 386))
+  // The links fold into the two channels along the screen bay.
+  for (const [x0, x1] of [[-298, -140], [70, 298]]) {
+    b.cur.boxes.push(solid(x0, x1, 930, 975, 236, 386))
+    b.mates('headLink')
+  }
   b.decal(L.model, [-108, 957, 394.6], 164, 20.5)
   b.within(slopeFrame(0), () => {
     box(M.beigeDark, [-284, -216], [-1, 1.5], [24, 128], 2, false)
@@ -339,6 +408,11 @@ export function buildModel(b, faceTexture) {
   function hinge(x, z) {
     cyl(M.steel, [x, 1040, z], 9, 200, 'z')
     for (const d of [-90, 0, 90]) cyl(M.dark, [x, 1040, z + d], 12, 30, 'z')
+    for (const s of [-1, 1]) {
+      cyl(M.brass, [x, 1040, z + s * 73], 12, 4, 'z')
+      cyl(M.steel, [x, 1040, z + s * 106], 10, 3, 'z')
+      cyl(M.rubber, [x, 1040, z + s * 108], 5, 2, 'z', { seg: 6 })
+    }
   }
   function solid(x0, x1, y0, y1, z0, z1) {
     return {
@@ -351,23 +425,30 @@ export function buildModel(b, faceTexture) {
   const neck = { label: 'Touchscreen', role: 'head' }
   for (let i = 0; i < 3; i++) {
     b.part('neck' + i, i ? 'neck' + (i - 1) : 'bodyF', [0, 0, 0], { ...neck, mass: 0.2, com: [0, 1000, 205] })
-    cyl(i === 1 ? M.steel : M.dark, [0, 1002, 205], 46 - i * 6, 50, 'y', { seg: 40 })
+    // Concentric sleeves nest in one another and in the screen housing.
+    cyl(i === 1 ? M.steel : M.dark, [0, 1002, 205], 46 - i * 6, 50, 'y', { seg: 40, solid: true })
+      .mates(...post.slice(i + 1), 'head', 'brow')
   }
   const link = J.headLink
   b.part('headLink', 'bodyF', [link.x, link.y, link.z], { ...neck, mass: 0.3 })
   for (const s of [-1, 1]) {
     const e = J.headEar
     const len = Math.hypot(e.y - link.y, e.z - link.z)
+    const angle = -Math.atan2(e.y - link.y, e.z - link.z)
+    const center = new THREE.Vector3(link.x + s * 108, (e.y + link.y) / 2, (e.z + link.z) / 2)
     const g = new THREE.BoxGeometry(9, 20, len + 14)
-    g.rotateX(-Math.atan2(e.y - link.y, e.z - link.z)).translate(link.x + s * 108, (e.y + link.y) / 2, (e.z + link.z) / 2)
+    g.rotateX(angle).translate(center.x, center.y, center.z)
     b.add(M.steel, g)
+    // Check the span between bearings, not the tabs embedded in the pins.
+    const frame = new THREE.Matrix4().makeRotationX(angle).setPosition(center)
+    b.within(frame, () => b.proxy(new THREE.Vector3(), [9, 20, len - 26]))
     cyl(M.dark, [link.x + s * 108, link.y, link.z], 13, 12, 'x')
   }
   b.part('head', 'bodyF', [J.headEar.x, J.headEar.y, J.headEar.z], { ...neck, mass: 1.6 })
   let screen
   b.within(slopeFrame(-35), () => {
     box(M.bezel, [-101, 101], [-14, 1.5], [12, 138], 5)
-    box(M.navy, [-99, 99], [-72, -12], [14, 80], 9)
+    box(M.navy, [-99, 99], [-72, -12], [14, 80], 9).mates('earL', 'earR') // ear hinges
     box(M.navy, [-86, 86], [-48, -12], [70, 134], 9)
     box(M.dark, [-60, 60], [-56, -40], [80, 128], 6)
     for (const s of [-1, 1]) {
@@ -390,21 +471,23 @@ export function buildModel(b, faceTexture) {
   for (const [side, s] of [['L', -1], ['R', 1]]) {
     b.part('fin' + side, 'head', slopePoint(-35 + s * 9, -82.5, 24), { ...neck, role: 'antenna', mass: 0.05 })
     b.within(slopeFrame(-35), () => {
-      box(M.warn, [s * 5, s * 58], [-86, -79.4], [16, 32], 2.5, false)
-      box(M.warn, [s * 52, s * 88], [-85.4, -80], [18, 29], 2.5, false)
-      box(M.glow, [s * 86, s * 95], [-85, -80.4], [20, 27], 1.5, false)
+      // Folded roots pass through the post recess as the screen lifts.
+      box(M.warn, [s * 5, s * 58], [-86, -79.4], [16, 32], 2.5).mates(...post)
+      box(M.warn, [s * 52, s * 88], [-85.4, -80], [18, 29], 2.5)
+      if (s > 0) b.mates(...post) // the stowed screen is offset to the left
+      box(M.glow, [s * 86, s * 95], [-85, -80.4], [20, 27], 1.5)
     })
   }
   b.part('brow', 'head', slopePoint(-35, -6, 12), { ...neck, mass: 0.2 })
   b.within(slopeFrame(-35), () => {
-    box(M.blue, [-101, 101], [-16, -1], [4, 11.5], 2, false)
-    box(M.blue, [-60, 60], [-60, -14], [5, 12], 2, false)
+    box(M.blue, [-101, 101], [-16, -1], [4, 11.5], 2)
+    box(M.blue, [-60, 60], [-60, -14], [5, 12], 2)
   })
   for (const [side, s] of [['L', -1], ['R', 1]]) {
     b.part('ear' + side, 'head', slopePoint(-35 + s * 90, -60, 74), { ...neck, mass: 0.1 })
     b.within(slopeFrame(-35), () => {
-      box(M.blue, [s * 82, s * 98], [-76, -70], [16, 80], 2, false)
-      box(M.steel, [s * 86, s * 94], [-79, -75], [20, 70], 1.5, false)
+      box(M.blue, [s * 82, s * 98], [-76, -70], [16, 80], 2)
+      box(M.steel, [s * 86, s * 94], [-79, -75], [20, 70], 1.5)
     })
   }
 
@@ -423,28 +506,35 @@ export function buildModel(b, faceTexture) {
       const dx = s * (J.shoulder.x - J.crank.x)
       const dy = J.shoulder.y - J.crank.y
       for (const d of [-52, 52]) {
-        const g = new THREE.BoxGeometry(Math.hypot(dx, dy) + 26, 22, 12)
-        g.rotateZ(Math.atan2(dy, dx)).translate(s * J.crank.x + dx / 2, J.crank.y + dy / 2, z + d)
+        cyl(M.steel, [s * J.crank.x, J.crank.y, z + d], 14, 16, 'z')
+        for (const offset of [-10, 10]) cyl(M.dark, [s * J.crank.x, J.crank.y, z + d + offset], 13, 4, 'z')
+        const angle = Math.atan2(dy, dx)
+        const center = new THREE.Vector3(s * J.crank.x + dx / 2, J.crank.y + dy / 2, z + d)
+        const len = Math.hypot(dx, dy)
+        const g = new THREE.BoxGeometry(len + 26, 22, 12)
+        g.rotateZ(angle).translate(center.x, center.y, center.z)
         b.add(M.beigeDark, g)
+        // Check the exposed span between the deck hinge and shoulder hub.
+        const hingeEnd = 17
+        const hub = 34
+        const frame = new THREE.Matrix4().makeRotationZ(angle).setPosition(center)
+        b.within(frame, () => b.proxy(new THREE.Vector3((hingeEnd - hub) / 2, 0, 0), [len - hingeEnd - hub, 22, 12]))
       }
     }
 
     b.part('upper' + side, 'crank' + side, [s * J.shoulder.x, J.shoulder.y, z], { ...feeder, mass: 2.4, com: [s * 150, 1090, z] })
     cyl(M.beigeDark, [s * J.shoulder.x, J.shoulder.y, z], 34, 150, 'z', { seg: 32 })
-    const cover = (x0, x1) => {
-      box(M.beige, X(x0, x1), [1042, 1150], outer, 14)
-      box(M.beigeDark, X(x0 + 14, x1 - 14), [1147, 1152], Z(30, 214), 4, false)
-    }
     if (s < 0) {
-      cover(78, 262)
+      box(M.beige, X(78, 262), [1042, 1150], outer, 14).mates('crankL')
+      box(M.beigeDark, X(92, 248), [1147, 1152], Z(30, 214), 4, false)
       box(M.blue, X(110, 236), [1150, 1154], Z(60, 184), 5, false)
       box(M.glow, X(150, 196), [1153, 1155.4], Z(116, 128), 1, false)
       box(M.beige, X(14, 80), [1042, 1086], outer, 5)
       box(M.beige, X(14, 80), [1084, 1108], Z(222, 246), 5)
     } else {
-      box(M.beige, X(14, 262), [1042, 1086], outer, 5)
+      box(M.beige, X(14, 262), [1042, 1086], outer, 5).mates('crankR')
       box(M.beige, X(14, 262), [1084, 1112], Z(218, 246), 5)
-      box(M.beige, X(180, 262), [1084, 1124], Z(20, 214), 10)
+      box(M.beige, X(180, 262), [1084, 1124], Z(20, 214), 10).mates('crankR')
       box(M.blue, X(196, 254), [1122, 1127], Z(50, 184), 5, false)
       box(M.beigeDark, X(28, 176), [1080, 1092], Z(30, 206), 5)
       box(M.blue, X(50, 156), [1088, 1096], Z(76, 166), 4, false)
@@ -455,20 +545,27 @@ export function buildModel(b, faceTexture) {
     const elbowX = s * 10
     const elbowZ = s < 0 ? 12 : -234
     b.part('elbow' + side, 'upper' + side, [elbowX, 1066, elbowZ], { ...feeder, mass: 0.4 })
-    cyl(M.steel, [elbowX, 1064, elbowZ], 9, 42, 'y')
-    box(M.dark, [elbowX - 3, elbowX + 3], [1048, 1080], Z(20, 226), 2, false)
+    // Only the pin is shared by the two covers, not the long elbow rail.
+    cyl(M.steel, [elbowX, 1064, elbowZ], 9, 42, 'y', { solid: true }).mates('upper' + side, 'fore' + side)
+    box(M.dark, [elbowX - 3, elbowX + 3], [1048, 1080], Z(20, 226), 2)
 
     b.part('fore' + side, 'elbow' + side, [s * 5, 1085, z], { ...feeder, mass: 2.6, com: [-s * 140, 1080, z] })
     if (s < 0) {
-      box(M.beige, X(6, -270), [1042, 1086], outer, 5)
+      box(M.beige, X(6, -270), [1042, 1086], outer, 5).mates('handL', 'fingerAL', 'fingerBL', 'thumbL')
       box(M.beige, X(6, -270), [1084, 1108], Z(222, 246), 5)
       box(M.beige, X(-252, -270), [1084, 1118], Z(150, 246), 5)
       box(M.beige, X(-252, -270), [1084, 1118], Z(2, 60), 5)
       cyl(M.dark, [90, 1098, 123], 16, 50, 'y')
     } else {
       // Feeder cover: rollers inside, long slot at the end. This is the blaster.
-      cover(6, -270)
-      box(M.dark, X(-60, -230), [1149, 1156], Z(54, 190), 5, false)
+      // Only the outer barrel stows the hand. Split the inboard end around
+      // the folded shield's seat and relieve the corner at the elbow pin.
+      box(M.beige, [-270, -80], [1042, 1150], [-246, -1], 10).mates('handR', 'fingerAR', 'fingerBR', 'thumbR')
+      box(M.beige, [-80, 6], [1042, 1116], [-242, -1], 5)
+      box(M.beige, [-80, 2], [1116, 1150], [-246, -128], 5)
+      box(M.beige, [-80, 2], [1042, 1116], [-246, -242], 2)
+      box(M.beigeDark, [-256, -84], [1147, 1152], [-214, -30], 4, false)
+      box(M.dark, [-230, -84], [1149, 1156], [-190, -54], 5, false)
       for (const d of [80, 123, 166]) cyl(M.grey, [-145, 1152, -d], 9, 150, 'x')
       box(M.rubber, X(-269, -271.5), [1118, 1126], Z(24, 222), 1, false)
       box(M.glow, X(-268, -271), [1130, 1134], Z(24, 222), 1, false)
@@ -476,15 +573,17 @@ export function buildModel(b, faceTexture) {
     box(M.rubber, X(-268.5, -270.8), [1046, 1083], Z(72, 174), 1, false)
 
     b.part('hand' + side, 'fore' + side, [-s * 270, 1065, z], { ...feeder, mass: 0.7, com: [-s * 170, 1065, z] })
-    box(M.dark, X(-105, -194), [1047, 1083], Z(78, 168), 6, false)
-    box(M.steel, X(-112, -180), [1082, 1085], Z(88, 158), 3, false)
+    // Knuckles turn inside the palm and the next phalanx. Fingertips
+    // still check against the palm, thumb, and opposite hand.
+    box(M.dark, X(-105, -194), [1047, 1083], Z(78, 168), 6).mates('fingerA' + side)
+    box(M.steel, X(-112, -180), [1082, 1085], Z(88, 158), 3)
     const finger = [84, 107, 130, 153]
     b.part('fingerA' + side, 'hand' + side, [-s * 194, 1062, z], { ...feeder, mass: 0.1 })
-    for (const d of finger) box(M.steel, X(-194, -232), [1050, 1076], Z(d, d + 19), 4, false)
+    for (const d of finger) box(M.steel, X(-194, -232), [1050, 1076], Z(d, d + 19), 4).mates('fingerB' + side)
     b.part('fingerB' + side, 'fingerA' + side, [-s * 232, 1062, z], { ...feeder, mass: 0.1 })
-    for (const d of finger) box(M.dark, X(-233, -265), [1051, 1075], Z(d + 1, d + 18), 5, false)
+    for (const d of finger) box(M.dark, X(-233, -265), [1051, 1075], Z(d + 1, d + 18), 5)
     b.part('thumb' + side, 'hand' + side, [-s * 150, 1062, -s * 78], { ...feeder, mass: 0.1 })
-    box(M.steel, X(-142, -196), [1050, 1074], Z(56, 77), 5, false)
+    box(M.steel, X(-142, -196), [1050, 1074], Z(56, 77), 5)
 
     if (s < 0) {
       b.part('shield', 'foreL', [0, 0, 0], { label: 'Paper input tray', role: 'arm shield', mass: 0.8, com: [110, 1130, 0] })

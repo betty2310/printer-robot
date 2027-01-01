@@ -36,6 +36,7 @@ export const M = {
   knob: mat('#62311f', 0.34, { grain: 5, bump: 0.15, smudge: 0.05, tint: 0.3, stretch: [5, 0.6, 5] }, { clearcoat: 0.8, clearcoatRoughness: 0.15 }),
   // Brushed steel shafts and dark coated metal frames.
   steel: mat('#a3a9b1', 0.38, { grain: 0.9, bump: 0.1, smudge: 0.1, tint: 0.05, stretch: [0.12, 1, 1] }, { metalness: 1 }),
+  brass: mat('#cb9450', 0.34, { grain: 0.8, bump: 0.06, smudge: 0.08 }, { metalness: 0.88 }),
   dark: mat('#2b2f36', 0.52, { grain: 1.3, bump: 0.12, smudge: 0.08, tint: 0.05 }, { metalness: 0.55 }),
   rubber: mat('#16181c', 0.9, { grain: 2.4, bump: 0.3, smudge: 0.03, tint: 0.08 }),
   // Console keys.

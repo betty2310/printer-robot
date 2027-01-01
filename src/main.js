@@ -46,6 +46,9 @@ root.scale.setScalar(0.001) // model is in millimetres
 scene.add(root)
 const face = new Face()
 const { parts, screen, drumGlow } = buildModel(new Builder(root), face.texture)
+// Spin the artwork about the axle, not its rectangular clearance envelope.
+const rotor = parts.drum.inner.children.filter((o) => o.isMesh)
+for (const mesh of rotor) mesh.pivot = parts.drum.pivot.clone().sub(mesh.position)
 const rig = new Rig(parts)
 let shake = 0
 // What the servos do not hold still: the body on its knees (mm) and the antenna fins (radians).
@@ -74,8 +77,13 @@ let act = null
 let pose = poseAt(0)
 let time = 0
 let foldWhenHome = false
+const inspector = import.meta.env.DEV ? (await import('./inspector.js')).inspect({
+  parts, root, rig, renderer, scene, camera, screen, unlight,
+  hold() { dir = 0 },
+}) : null
 
 function start() {
+  inspector?.reset()
   sound.unlock()
   sound.beep()
   drift = true
@@ -91,6 +99,7 @@ function start() {
 function doAct(name) {
   sound.unlock()
   if (t < 1) return
+  inspector?.reset()
   if (name === 'walk') {
     if (walker.goals.length) return walker.stop()
     act = null
@@ -136,6 +145,7 @@ $('mute').onclick = (e) => {
   sound.setMuted(on)
 }
 ui.fold.oninput = () => {
+  inspector?.reset()
   sound.unlock()
   act = null
   dir = 0
@@ -224,6 +234,7 @@ renderer.domElement.addEventListener('pointerup', (e) => {
   if (!hit) return
   if (hit.object === room.floor) {
     if (t === 1 && !foldWhenHome) {
+      inspector?.reset()
       act = null
       sound.unlock()
       walker.go([{ x: clamp(hit.point.x * 1000, -1500, 1500), z: clamp(hit.point.z * 1000, -900, 1900) }, { face: 0 }])
@@ -232,6 +243,7 @@ renderer.domElement.addEventListener('pointerup', (e) => {
     return
   }
   const part = parts[hit.object.userData.part]
+  if (inspector?.open) return inspector.select(part.name)
   const local = part.inner.worldToLocal(hit.point.clone())
   if (part.name === 'bodyF' && Math.hypot(local.x - 230, local.y - 1002, local.z - 330) < 34) return start()
   showTag(part, e.clientX, e.clientY)
@@ -356,9 +368,9 @@ function frame(dt, draw = true) {
   pose.rise += dip * pose.back
   pose.nod -= dip * 0.003
   pose.wobble = quiver.step(d) * pose.fins
-  rig.apply(pose)
+  rig.apply(pose, inspector?.override)
   spin += d * 7 * pose.power
-  parts.drum.g.rotation.x = spin
+  for (const mesh of rotor) mesh.rotation.x = spin
   root.updateMatrixWorld(true)
 
   // light
@@ -381,7 +393,10 @@ function frame(dt, draw = true) {
   follow(dt)
   shake *= Math.exp(-dt * 9)
   if (shake > 0.01 && !calm) camera.position.y += Math.sin(time * 70) * 0.006 * shake
-  if (draw) post.render()
+  if (draw) {
+    post.render()
+    if (inspector?.open) inspector.update(pose, t, walker.busy || act || foldWhenHome)
+  }
 }
 let spin = 0
 let last = performance.now()
@@ -408,7 +423,7 @@ function loop(now) {
   if ((slowTick += dt) > 0.09) {
     slowTick = 0
     updateConsole()
-    drawPlan(rig.soles(pose), rig.balance(root))
+    drawPlan(rig.soles(), rig.balance(root))
   }
 }
 
